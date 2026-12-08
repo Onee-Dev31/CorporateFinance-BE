@@ -1,0 +1,89 @@
+# CorporateFinance-BE
+
+Backend API ของระบบ Corporate Finance (ONEE) ย้ายจาก Node.js (`coperate-finance/api`) มาเป็น .NET
+- C# / .NET 10 (ล็อก SDK ไว้ด้วย `global.json`)
+- Dapper + SQL Server (`Microsoft.Data.SqlClient`) ย้ายข้อมูลมาจาก MySQL `corporate_finance_onee`
+- SQL ทั้งหมดอยู่ใน Stored Procedure (`src/CorporateFinance.API/SQL/sp_*.sql` รวมทุกตัวไว้ใน `_All_StoredProcedures.sql`)
+- Serilog, Swagger (เปิดเฉพาะ Development ที่ `/swagger`)
+
+Route และรูปแบบ JSON เหมือน API เดิมทุกตัว หน้าเว็บ Vue จึงใช้ต่อได้โดยไม่ต้องแก้ (เปลี่ยนแค่ URL ของ API ถ้า port ต่างกัน)
+
+## โครงสร้าง
+
+```
+src/CorporateFinance.API/
+├── Program.cs                ← DI, JSON, JWT (cookie), CORS, Dapper config
+├── Controllers/              ← Bond, Master, Interest, AdjustInt, User
+├── Services/BondReportService.cs ← คำนวณดอกเบี้ยของรายงานตั๋ว (พอร์ตจาก bond-repo.js)
+├── Helpers/                  ← JsDate (เลียนแบบ Date ของ JS), Format, JSON/model binding
+├── Models/                   ← Request (body) และ Row (ผลจาก SP)
+├── Data/                     ← IDbConnectionFactory
+└── SQL/                      ← Stored Procedures (SQL Server)
+```
+
+## เริ่มใช้งาน
+
+1. ติดตั้ง Stored Procedure: เปิด `src/CorporateFinance.API/SQL/_All_StoredProcedures.sql` ใน SSMS เลือก database แล้วรันทั้งไฟล์
+   (รันซ้ำได้ ใช้ `CREATE OR ALTER` ต้องเป็น SQL Server 2016 SP1 ขึ้นไป)
+   - SP อ่านจาก**ตารางหลัก**โดยตรง (schema `dbo` ชื่อตาราง/คอลัมน์เหมือน MySQL เดิม) ไม่ใช้ view เดิม
+   - ถ้าแก้ SP ให้แก้ไฟล์ย่อย `sp_*.sql` แล้วสร้างไฟล์รวมใหม่
+   - user ที่ API ใช้ต้องมีสิทธิ์ `EXECUTE`
+2. ตั้งค่าใน `appsettings.json` (หรือ user-secrets / environment variable — อย่า commit ค่าจริง)
+   - `ConnectionStrings:DefaultConnection`
+   - `Jwt:Secret` สุ่มใหม่ ยาวอย่างน้อย 32 ตัวอักษร
+   - `Cors:AllowedOrigins` ใส่ URL ของหน้าเว็บ ถ้าต้องส่ง cookie ข้าม origin (ว่าง = อนุญาตทุก origin แต่ไม่ส่ง cookie)
+   - `Report:LocalUtcOffsetHours` timezone ที่ใช้คำนวณรายงาน (ค่าเริ่มต้น 7 = เวลาไทย เท่ากับ server Node เดิม)
+3. รัน
+   ```bash
+   dotnet run --project src/CorporateFinance.API     # http://localhost:3002 (port เดียวกับ Node เดิม)
+   ```
+
+## รายงานตั๋ว (`GET api/bond/report_transection`)
+
+SP `sp_Get_Report_Transaction` ดึงข้อมูลตั๋วพร้อมยอดรับ/ปรับดอกเบี้ย ส่วนการแบ่งดอกเบี้ยรายเดือนทำใน `BondReportService`
+ซึ่งพอร์ตจาก `tranformAllData` / `setDataForReport` แบบบรรทัดต่อบรรทัด (รวมพฤติกรรมของ `Date` ใน JS)
+ทดสอบด้วยข้อมูลสุ่ม 7,500 ชุด เทียบกับโค้ด JS เดิมแล้วได้ผลตรงกันทุกค่า
+และทดสอบ SP ทุกตัวบน SQL Server (LocalDB) ผ่าน API ครบทุก endpoint แล้ว
+
+## สิทธิ์และเมนู (API ใหม่ ไม่มีใน Node เดิม)
+
+ใช้ตาราง `M_ROLE`, `M_MENU`, `T_ROLE_PERMISSION` ชื่อ field ใน JSON ตรงกับชื่อคอลัมน์ (`RoleID`, `MenuCode`, `CanEdit` ...)
+body เป็น `{ "params": { ... } }` เหมือน API อื่น ผลลัพธ์ของการบันทึกเป็น `{ msg }` (create มี `id` ด้วย) พร้อม status 200 / 400 / 404 / 409
+
+| Method | Route | หน้าที่ |
+|---|---|---|
+| GET | `api/role` (`?active=true`), `api/role/{id}` | รายการ / รายละเอียด role |
+| POST | `api/role/create` | เพิ่ม role |
+| POST | `api/role/update` | `Action` = `UPDATE` แก้ไข / `DELETE` ลบ role (ลบสิทธิ์เมนูของ role นั้นด้วย) |
+| GET | `api/menu` (`?active=true`), `api/menu/{id}` | รายการเมนูเรียงตาม tree พร้อม `MenuLevel` |
+| POST | `api/menu/create` | เพิ่มเมนู (`MenuType` = ROUTE / GROUP / LINK) |
+| POST | `api/menu/update` | `Action` = `UPDATE` แก้ไข (กัน parent วน) / `DELETE` ลบ (ลบไม่ได้ถ้ายังมีเมนูย่อย) |
+| GET | `api/permission?roleId=1` | ทุกเมนูพร้อมสิทธิ์ของ role (ยังไม่ตั้ง = false) |
+| POST | `api/permission/save` | `{ params: { RoleID, Permissions: [{ MenuID, IsVisible, CanView, CanCreate, CanEdit, CanDelete, CanExport }] } }` เพิ่ม/แก้เฉพาะเมนูที่ส่งมา |
+
+| GET | `api/user/list` | รายชื่อผู้ใช้พร้อม role |
+| POST | `api/user/role` | `{ UserID, RoleID }` กำหนด role ให้ผู้ใช้ (`RoleID` null = เอาออก) |
+| GET | `api/permission/user?userId=` | สิทธิ์จริงของผู้ใช้ทุกเมนู (`IsOverride` = ตั้งเฉพาะคน) |
+| POST | `api/permission/user/save` | `Action` = `SAVE` ตั้งสิทธิ์เฉพาะคน / `RESET` คืนค่าตาม role |
+| GET | `api/permission/me` | เมนูและสิทธิ์ของคนที่ login อยู่ (อ่านจาก cookie) |
+
+สิทธิ์จริง = สิทธิ์เฉพาะคน (`T_USER_PERMISSION`) ถ้ามี ไม่มี → สิทธิ์ของ role (`T_USER_ROLE` → `T_ROLE_PERMISSION`, เฉพาะ role ที่ active)
+รายละเอียดสำหรับทีมหน้าบ้าน: [docs/FRONTEND_PERMISSION_API.md](docs/FRONTEND_PERMISSION_API.md)
+
+`sp_Save_Role_Permission` / `sp_Save_User_Permission` ใช้ `OPENJSON` → database ต้องตั้ง compatibility level 130 ขึ้นไป
+
+## สิ่งที่ต่างจาก Node เดิม
+
+| เรื่อง | Node เดิม | .NET |
+|---|---|---|
+| SQL | ต่อ string (เสี่ยง SQL injection) | Stored Procedure + parameter |
+| `POST api/bond/update` | อัปเดตคอลัมน์ `ins_branch_code` ซึ่งไม่มีในตาราง `bond` | อัปเดต `ins_branch` |
+| วันที่ว่าง (`ending_date`, `cheque_date`, `exp_date`) | บันทึก `''` (= `0000-00-00`) | บันทึก `NULL` (แสดงผลเหมือนเดิม) |
+| ตัวเลขที่ว่าง (อัตราแลกเปลี่ยน, ยอดเงิน) | MySQL แปลงเป็น 0 | SP แปลงเป็น 0 เหมือนเดิม |
+| `update_at` | MySQL อัปเดตเอง (`ON UPDATE`) | SP ใส่ `GETDATE()` ให้ |
+| `POST api/bond/upload` | import ไฟล์ Excel ที่ fix ชื่อไว้ | ไม่ได้ย้ายมา (เป็นงาน import ครั้งเดียว) |
+| `GET api/user/auth` | อ่าน cookie ไม่ได้ (ไม่มี cookie-parser) | ตรวจ JWT จาก cookie `accessToken` ได้จริง |
+| `POST api/user/refresh` | ไม่เคยออก refresh token | ตอบ 401 เสมอ |
+
+> **หมายเหตุด้านความปลอดภัย:** API เดิมไม่ได้บังคับ login ทุก endpoint (ยกเว้น `auth`) เวอร์ชันนี้คงพฤติกรรมเดิมไว้
+> ควรเพิ่มการตรวจ token ในขั้นถัดไป ซึ่งต้องแก้หน้าเว็บให้ส่ง cookie ด้วย (`withCredentials`)
