@@ -97,11 +97,11 @@ app.UseExceptionHandler(e => e.Run(ctx =>
     return Task.CompletedTask;
 }));
 
-if (app.Environment.IsDevelopment())
-{
+// if (app.Environment.IsDevelopment())
+// {
     app.UseSwagger();
     app.UseSwaggerUI();
-}
+// }
 
 app.UseSerilogRequestLogging();
 app.UseCors();
