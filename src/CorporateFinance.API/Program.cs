@@ -63,16 +63,14 @@ builder.Services
         };
     });
 
-// CORS : ไม่กำหนด AllowedOrigins = อนุญาตทุก origin (เหมือน Node เดิม) แต่ส่ง cookie ข้าม origin ไม่ได้
+// CORS : อนุญาตเฉพาะหน้าเว็บที่กำหนดใน Cors:AllowedOrigins (เช่น "http://10.10.0.46:8080") พร้อมส่ง cookie ได้
+//   ไม่กำหนด = ไม่อนุญาตเว็บอื่นเลย (กันเว็บภายนอกสั่ง browser ของพนักงานดึงข้อมูลจาก API ภายใน)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-{
-    if (allowedOrigins.Length > 0)
-        p.WithOrigins(allowedOrigins).AllowCredentials();
-    else
-        p.AllowAnyOrigin();
-    p.AllowAnyHeader().AllowAnyMethod();
-}));
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
+    .WithOrigins(allowedOrigins)
+    .AllowCredentials()
+    .AllowAnyHeader()
+    .AllowAnyMethod()));
 
 // จำกัดการลอง login / เปลี่ยนรหัสผ่าน : 10 ครั้งต่อนาทีต่อ IP (กันเดารหัสผ่าน)
 builder.Services.AddRateLimiter(o =>
@@ -89,6 +87,9 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+
+if (allowedOrigins.Length == 0)
+    app.Logger.LogWarning("Cors:AllowedOrigins ว่าง : หน้าเว็บที่อยู่คนละ origin จะเรียก API ไม่ได้");
 
 // error ที่ไม่ได้จัดการ → 500 ไม่มี body (เหมือน Node เดิม) และ log ไว้
 app.UseExceptionHandler(e => e.Run(ctx =>
