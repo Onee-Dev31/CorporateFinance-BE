@@ -10,6 +10,7 @@ BEGIN
     SELECT a.user_id, RTRIM(b.company_code) AS lob, b.name, b.lastname, a.password
     FROM dbo.[login] AS a
     LEFT JOIN dbo.[user] AS b ON a.user_id = b.user_id
-    WHERE a.user_name = @p_user_name;
+    WHERE a.user_name = @p_user_name
+      AND ISNULL(b.is_active, '0') = '0';   -- ผู้ใช้ที่ถูกปิด (is_active = '1') login ไม่ได้
 END
 GO

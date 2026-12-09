@@ -1,4 +1,5 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using CorporateFinance.API.Controllers;
@@ -24,6 +25,7 @@ JsDate.LocalOffset = TimeSpan.FromHours(builder.Configuration.GetValue("Report:L
 
 builder.Services.AddSingleton<IDbConnectionFactory, DbConnectionFactory>();
 builder.Services.AddSingleton<BondReportService>();
+builder.Services.AddSingleton<PermissionService>();
 
 builder.Services
     .AddControllers(o => o.ModelMetadataDetailsProviders.Add(new KeepEmptyStringMetadataProvider()))
@@ -72,6 +74,17 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.AllowAnyHeader().AllowAnyMethod();
 }));
 
+// จำกัดการลอง login / เปลี่ยนรหัสผ่าน : 10 ครั้งต่อนาทีต่อ IP (กันเดารหัสผ่าน)
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsJsonAsync(
+        new { message = "ทำรายการบ่อยเกินไป กรุณารอ 1 นาทีแล้วลองใหม่" }, ct));
+    o.AddPolicy(UserController.LoginRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
@@ -92,6 +105,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseSerilogRequestLogging();
 app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.MapControllers();
 

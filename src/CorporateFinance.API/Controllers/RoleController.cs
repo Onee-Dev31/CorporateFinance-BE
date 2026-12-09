@@ -1,6 +1,8 @@
 using System.Data;
 using CorporateFinance.API.Data;
+using CorporateFinance.API.Helpers;
 using CorporateFinance.API.Models;
+using CorporateFinance.API.Services;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,9 +11,11 @@ namespace CorporateFinance.API.Controllers;
 // จัดการสิทธิ์ (M_ROLE)
 [ApiController]
 [Route("api/role")]
-public class RoleController(IDbConnectionFactory db) : ControllerBase
+public class RoleController(IDbConnectionFactory db, PermissionService permissions) : ControllerBase
 {
+    // หน้าจัดการผู้ใช้ใช้รายการ role ด้วย (dropdown)
     [HttpGet]
+    [MenuPermission(Perm.View, MenuCodes.RoleManagement, MenuCodes.UserManagement)]
     public async Task<IActionResult> List([FromQuery] bool? active)
     {
         using var conn = db.CreateConnection();
@@ -22,6 +26,7 @@ public class RoleController(IDbConnectionFactory db) : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [MenuPermission(Perm.View, MenuCodes.RoleManagement, MenuCodes.UserManagement)]
     public async Task<IActionResult> Get(int id)
     {
         using var conn = db.CreateConnection();
@@ -32,6 +37,7 @@ public class RoleController(IDbConnectionFactory db) : ControllerBase
     }
 
     [HttpPost("create")]
+    [MenuPermission(Perm.Create, MenuCodes.RoleManagement)]
     public async Task<IActionResult> Create([FromBody] ParamsBody<RoleParams> body)
     {
         var p = body.Params;
@@ -52,6 +58,8 @@ public class RoleController(IDbConnectionFactory db) : ControllerBase
         var p = body.Params;
         if (p?.RoleID is null || string.IsNullOrWhiteSpace(p.Action))
             return BadRequest(new { msg = "กรุณาระบุ Action และ RoleID" });
+        if (await permissions.CheckAsync(User, PermissionService.ActionPerm(p.Action), MenuCodes.RoleManagement) is { } denied)
+            return denied;
 
         using var conn = db.CreateConnection();
         var result = await conn.QuerySingleAsync<SpResult>("sp_Update_Role",

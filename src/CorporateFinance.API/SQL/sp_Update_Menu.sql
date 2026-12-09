@@ -71,6 +71,18 @@ BEGIN
         RETURN;
     END
 
+    -- RoutePath : ROUTE ต้องเป็น path ในระบบ (ขึ้นต้น /), LINK ต้องเป็น http(s):// (กัน javascript: ฯลฯ), GROUP ไม่ใช้
+    SET @p_route_path = NULLIF(LTRIM(RTRIM(@p_route_path)), '');
+    IF @p_menu_type = N'GROUP'
+        SET @p_route_path = NULL;
+    ELSE IF @p_route_path IS NOT NULL
+         AND ((@p_menu_type = N'ROUTE' AND (LEFT(@p_route_path, 1) <> '/' OR LEFT(@p_route_path, 2) = '//'))
+           OR (@p_menu_type = N'LINK' AND @p_route_path NOT LIKE 'http://%' AND @p_route_path NOT LIKE 'https://%'))
+    BEGIN
+        SELECT 400 AS status_code, N'RoutePath ไม่ถูกต้อง (ROUTE ต้องขึ้นต้นด้วย / , LINK ต้องขึ้นต้นด้วย http:// หรือ https://)' AS msg;
+        RETURN;
+    END
+
     IF @p_parent_menu_id IS NOT NULL
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM dbo.M_MENU WHERE MenuID = @p_parent_menu_id)
@@ -105,7 +117,7 @@ BEGIN
         SET MenuCode     = @p_menu_code,
             MenuName     = @p_menu_name,
             MenuType     = @p_menu_type,
-            RoutePath    = NULLIF(@p_route_path, ''),
+            RoutePath    = @p_route_path,
             Icon         = NULLIF(@p_icon, ''),
             ParentMenuID = @p_parent_menu_id,
             SortOrder    = ISNULL(@p_sort_order, SortOrder),

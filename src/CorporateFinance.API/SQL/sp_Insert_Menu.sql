@@ -23,6 +23,18 @@ BEGIN
         SELECT 400 AS status_code, N'ประเภทเมนูต้องเป็น ROUTE, GROUP หรือ LINK' AS msg, CAST(NULL AS INT) AS id;
         RETURN;
     END
+
+    -- RoutePath : ROUTE ต้องเป็น path ในระบบ (ขึ้นต้น /), LINK ต้องเป็น http(s):// (กัน javascript: ฯลฯ), GROUP ไม่ใช้
+    SET @p_route_path = NULLIF(LTRIM(RTRIM(@p_route_path)), '');
+    IF @p_menu_type = N'GROUP'
+        SET @p_route_path = NULL;
+    ELSE IF @p_route_path IS NOT NULL
+         AND ((@p_menu_type = N'ROUTE' AND (LEFT(@p_route_path, 1) <> '/' OR LEFT(@p_route_path, 2) = '//'))
+           OR (@p_menu_type = N'LINK' AND @p_route_path NOT LIKE 'http://%' AND @p_route_path NOT LIKE 'https://%'))
+    BEGIN
+        SELECT 400 AS status_code, N'RoutePath ไม่ถูกต้อง (ROUTE ต้องขึ้นต้นด้วย / , LINK ต้องขึ้นต้นด้วย http:// หรือ https://)' AS msg, CAST(NULL AS INT) AS id;
+        RETURN;
+    END
     IF @p_parent_menu_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.M_MENU WHERE MenuID = @p_parent_menu_id)
     BEGIN
         SELECT 400 AS status_code, N'ไม่พบเมนูหลัก' AS msg, CAST(NULL AS INT) AS id;
@@ -38,7 +50,7 @@ BEGIN
         INSERT INTO dbo.M_MENU
             (MenuCode, MenuName, MenuType, RoutePath, Icon, ParentMenuID, SortOrder, OpenInNewTab, IsActive)
         VALUES
-            (@p_menu_code, @p_menu_name, @p_menu_type, NULLIF(@p_route_path, ''), NULLIF(@p_icon, ''),
+            (@p_menu_code, @p_menu_name, @p_menu_type, @p_route_path, NULLIF(@p_icon, ''),
              @p_parent_menu_id, ISNULL(@p_sort_order, 0), ISNULL(@p_open_in_new_tab, 0), ISNULL(@p_is_active, 1));
 
         SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg, CAST(SCOPE_IDENTITY() AS INT) AS id;

@@ -1,6 +1,8 @@
 using System.Data;
 using CorporateFinance.API.Data;
+using CorporateFinance.API.Helpers;
 using CorporateFinance.API.Models;
+using CorporateFinance.API.Services;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +14,7 @@ namespace CorporateFinance.API.Controllers;
 public class UserRoleController(IDbConnectionFactory db) : ControllerBase
 {
     [HttpGet("list")]
+    [MenuPermission(Perm.View, MenuCodes.UserManagement)]
     public async Task<IActionResult> List()
     {
         using var conn = db.CreateConnection();
@@ -23,6 +26,7 @@ public class UserRoleController(IDbConnectionFactory db) : ControllerBase
 
     // กำหนด role ให้ผู้ใช้ (RoleID = null → เอา role ออก)
     [HttpPost("role")]
+    [MenuPermission(Perm.Edit, MenuCodes.UserManagement)]
     public async Task<IActionResult> SaveRole([FromBody] ParamsBody<UserRoleParams> body)
     {
         var p = body.Params;

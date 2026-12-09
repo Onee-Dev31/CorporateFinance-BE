@@ -59,7 +59,10 @@ fetch(url, { credentials: 'include' });
 - **ปุ่มในหน้า:** ซ่อนปุ่ม เพิ่ม / แก้ไข / ลบ / Export ตาม `CanCreate` / `CanEdit` / `CanDelete` / `CanExport` ของเมนูนั้น
 - แนะนำให้ทำ helper เช่น `can('COMPANY_MANAGEMENT', 'Edit')` ที่ค้นจาก `MenuCode`
 
-> ตอนนี้ backend ยังไม่ได้ตรวจสิทธิ์ตอนเรียก API (จะเพิ่มทีหลัง) การซ่อนที่หน้าบ้านจึงเป็นด่านเดียวในตอนนี้
+> **API จัดการสิทธิ์** (role / menu / permission / user list) backend ตรวจ login และสิทธิ์เองแล้ว: ไม่ได้ login ตอบ 401, ไม่มีสิทธิ์ตอบ 403
+> ใช้สิทธิ์ของเมนู `ROLE_MANAGEMENT` / `MENU_MANAGEMENT` / `USER_MANAGEMENT` (ดู = CanView, เพิ่ม = CanCreate, แก้ = CanEdit, `Action: DELETE` = CanDelete)
+> `GET api/role` ใช้ได้ทั้งคนที่มีสิทธิ์ดู `ROLE_MANAGEMENT` หรือ `USER_MANAGEMENT` (ใช้ทำ dropdown ในหน้าผู้ใช้)
+> **API เดิม** (bond, interest, master ฯลฯ) ยังไม่ได้ตรวจสิทธิ์ การซ่อนที่หน้าบ้านเป็นด่านเดียวของส่วนนี้ในตอนนี้
 
 ### 2.4 หน้าจัดการที่ต้องสร้างใหม่ (สำหรับผู้ดูแลระบบ)
 
@@ -89,7 +92,9 @@ fetch(url, { credentials: 'include' });
 |---|---|
 | 200 | สำเร็จ |
 | 400 | ข้อมูลไม่ครบหรือไม่ถูกต้อง |
-| 401 | ยังไม่ได้ login |
+| 401 | ยังไม่ได้ login หรือ token หมดอายุ → ไปหน้า login |
+| 403 | ไม่มีสิทธิ์ใช้งาน |
+| 429 | login / เปลี่ยนรหัสผ่านบ่อยเกินไป (เกิน 10 ครั้งต่อนาที) ให้แสดง `message` แล้วรอ 1 นาที |
 | 404 | ไม่พบข้อมูล |
 | 409 | ข้อมูลซ้ำ หรือลบไม่ได้เพราะยังถูกใช้งานอยู่ |
 
@@ -143,6 +148,7 @@ fetch(url, { credentials: 'include' });
 ```
 
 - `MenuType` ต้องเป็น ROUTE, GROUP หรือ LINK
+- `RoutePath`: ROUTE ต้องขึ้นต้นด้วย `/`, LINK ต้องขึ้นต้นด้วย `http://` หรือ `https://`, GROUP ไม่ใช้ (backend ตั้งเป็น null ให้) ไม่ตรงตอบ 400
 - เลือกเมนูแม่เป็นตัวเองหรือเมนูย่อยของตัวเองไม่ได้ จะได้ 400
 - ลบเมนูที่ยังมีเมนูย่อยไม่ได้ จะได้ 409
 

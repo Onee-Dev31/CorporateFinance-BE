@@ -1,8 +1,9 @@
 using System.Data;
-using System.Security.Claims;
 using System.Text.Json;
 using CorporateFinance.API.Data;
+using CorporateFinance.API.Helpers;
 using CorporateFinance.API.Models;
+using CorporateFinance.API.Services;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,10 +12,11 @@ namespace CorporateFinance.API.Controllers;
 // สิทธิ์ของ role ต่อเมนู (T_ROLE_PERMISSION)
 [ApiController]
 [Route("api/permission")]
-public class PermissionController(IDbConnectionFactory db) : ControllerBase
+public class PermissionController(IDbConnectionFactory db, PermissionService permissions) : ControllerBase
 {
     // ทุกเมนูพร้อมสิทธิ์ของ role (เมนูที่ยังไม่ตั้งสิทธิ์ = false ทั้งหมด)
     [HttpGet]
+    [MenuPermission(Perm.View, MenuCodes.RoleManagement)]
     public async Task<IActionResult> Get([FromQuery] int? roleId)
     {
         if (roleId is null)
@@ -35,6 +37,7 @@ public class PermissionController(IDbConnectionFactory db) : ControllerBase
 
     // บันทึกสิทธิ์หลายเมนูพร้อมกัน : เมนูที่ส่งมา = เพิ่ม/แก้ไข, ไม่ได้ส่ง = คงค่าเดิม
     [HttpPost("save")]
+    [MenuPermission(Perm.Edit, MenuCodes.RoleManagement)]
     public async Task<IActionResult> Save([FromBody] ParamsBody<PermissionSaveParams> body)
     {
         var p = body.Params;
@@ -50,6 +53,7 @@ public class PermissionController(IDbConnectionFactory db) : ControllerBase
 
     // ทุกเมนูพร้อมสิทธิ์จริงของผู้ใช้ (IsOverride = ตั้งสิทธิ์เฉพาะคนไว้)
     [HttpGet("user")]
+    [MenuPermission(Perm.View, MenuCodes.UserManagement)]
     public async Task<IActionResult> GetUser([FromQuery] int? userId)
     {
         if (userId is null)
@@ -70,6 +74,7 @@ public class PermissionController(IDbConnectionFactory db) : ControllerBase
 
     // Action = SAVE : ตั้งสิทธิ์เฉพาะคนของเมนูที่ส่งมา / RESET : กลับไปใช้สิทธิ์ของ role (Permissions = null → ทุกเมนู)
     [HttpPost("user/save")]
+    [MenuPermission(Perm.Edit, MenuCodes.UserManagement)]
     public async Task<IActionResult> SaveUser([FromBody] ParamsBody<UserPermissionSaveParams> body)
     {
         var p = body.Params;
@@ -93,14 +98,9 @@ public class PermissionController(IDbConnectionFactory db) : ControllerBase
     [HttpGet("me")]
     public async Task<IActionResult> Me()
     {
-        var userId = User.FindFirstValue("id");
-        if (User.Identity?.IsAuthenticated != true || !int.TryParse(userId, out var id))
+        var userId = PermissionService.GetUserId(User);
+        if (userId is null)
             return Unauthorized(new { message = "Unauthenticated" });
-
-        using var conn = db.CreateConnection();
-        var rows = await conn.QueryAsync<UserPermissionRow>("sp_Get_User_Permission",
-            new { p_user_id = id, p_only_granted = true },
-            commandType: CommandType.StoredProcedure);
-        return Ok(rows);
+        return Ok(await permissions.GetGrantedAsync(userId.Value));
     }
 }

@@ -180,7 +180,8 @@ BEGIN
            a.exp_reason
     FROM dbo.bond AS a
     OUTER APPLY (SELECT TOP (1) co.ledger_name, co.company_name
-                 FROM dbo.company AS co WHERE co.company_code_old = a.company_code) AS b
+                 FROM dbo.company AS co WHERE co.company_code_old = a.company_code
+                 ORDER BY co.is_delete) AS b   -- มีบริษัทรหัสซ้ำ (ที่ลบแล้ว) → ใช้บริษัทที่ยังไม่ถูกลบก่อน
     LEFT JOIN dbo.institute      AS c  ON a.ins_code = c.ins_code
     LEFT JOIN dbo.institute_type AS e  ON c.ins_type = e.ins_type_id
     LEFT JOIN dbo.note_type      AS nt ON a.note_type_id = nt.note_type_id
@@ -364,7 +365,8 @@ BEGIN
     SELECT a.user_id, RTRIM(b.company_code) AS lob, b.name, b.lastname, a.password
     FROM dbo.[login] AS a
     LEFT JOIN dbo.[user] AS b ON a.user_id = b.user_id
-    WHERE a.user_id = TRY_CAST(@p_user_id AS INT);
+    WHERE a.user_id = TRY_CAST(@p_user_id AS INT)
+      AND ISNULL(b.is_active, '0') = '0';   -- ผู้ใช้ที่ถูกปิด (is_active = '1') ใช้งานไม่ได้
 END
 GO
 
@@ -380,7 +382,8 @@ BEGIN
     SELECT a.user_id, RTRIM(b.company_code) AS lob, b.name, b.lastname, a.password
     FROM dbo.[login] AS a
     LEFT JOIN dbo.[user] AS b ON a.user_id = b.user_id
-    WHERE a.user_name = @p_user_name;
+    WHERE a.user_name = @p_user_name
+      AND ISNULL(b.is_active, '0') = '0';   -- ผู้ใช้ที่ถูกปิด (is_active = '1') login ไม่ได้
 END
 GO
 
@@ -529,7 +532,8 @@ BEGIN
                ISNULL(a.exp_reason, '')  AS exp_reason
         FROM dbo.bond AS a
         OUTER APPLY (SELECT TOP (1) x.ledger_name, x.company_name
-                     FROM dbo.company AS x WHERE x.company_code_old = a.company_code) AS co
+                     FROM dbo.company AS x WHERE x.company_code_old = a.company_code
+                     ORDER BY x.is_delete) AS co   -- ใช้บริษัทที่ยังไม่ถูกลบก่อน
         LEFT JOIN dbo.institute      AS c ON a.ins_code = c.ins_code
         LEFT JOIN dbo.institute_type AS g ON c.ins_type = g.ins_type_id
         LEFT JOIN dbo.doc_type       AS f ON a.doc_type_code = f.doc_type_code
@@ -739,7 +743,8 @@ GO
 --   สิทธิ์จริง = T_USER_PERMISSION ถ้ามีแถวของเมนูนั้น (IsOverride = 1)
 --               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (เฉพาะ role ที่ IsActive = 1)
 --               ไม่มีทั้งคู่ → ไม่มีสิทธิ์
---   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login)
+--   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login / ตรวจสิทธิ์)
+--                     ผู้ใช้ที่ถูกปิด (is_active <> '0') ได้ผลว่าง
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Get_User_Permission
     @p_user_id      INT,
@@ -753,6 +758,11 @@ BEGIN
     FROM dbo.T_USER_ROLE AS ur
     LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = ur.RoleID
     WHERE ur.UserID = @p_user_id;
+
+    -- ผู้ใช้ต้องยังใช้งานอยู่ (user.is_active = '0')
+    DECLARE @user_ok BIT = CASE WHEN EXISTS (SELECT 1 FROM dbo.[user]
+                                             WHERE user_id = @p_user_id AND ISNULL(is_active, '0') = '0')
+                                THEN 1 ELSE 0 END;
 
     WITH tree AS (
         SELECT m.MenuID, 0 AS MenuLevel,
@@ -789,7 +799,7 @@ BEGIN
            p.IsOverride, p.IsVisible, p.CanView, p.CanCreate, p.CanEdit, p.CanDelete, p.CanExport
     FROM p
     WHERE ISNULL(@p_only_granted, 0) = 0
-       OR (p.IsActive = 1
+       OR (@user_ok = 1 AND p.IsActive = 1
            AND (p.IsVisible = 1 OR p.CanView = 1 OR p.CanCreate = 1 OR p.CanEdit = 1 OR p.CanDelete = 1 OR p.CanExport = 1))
     ORDER BY p.SortPath
     OPTION (MAXRECURSION 100);
@@ -983,6 +993,18 @@ BEGIN
         SELECT 400 AS status_code, N'ประเภทเมนูต้องเป็น ROUTE, GROUP หรือ LINK' AS msg, CAST(NULL AS INT) AS id;
         RETURN;
     END
+
+    -- RoutePath : ROUTE ต้องเป็น path ในระบบ (ขึ้นต้น /), LINK ต้องเป็น http(s):// (กัน javascript: ฯลฯ), GROUP ไม่ใช้
+    SET @p_route_path = NULLIF(LTRIM(RTRIM(@p_route_path)), '');
+    IF @p_menu_type = N'GROUP'
+        SET @p_route_path = NULL;
+    ELSE IF @p_route_path IS NOT NULL
+         AND ((@p_menu_type = N'ROUTE' AND (LEFT(@p_route_path, 1) <> '/' OR LEFT(@p_route_path, 2) = '//'))
+           OR (@p_menu_type = N'LINK' AND @p_route_path NOT LIKE 'http://%' AND @p_route_path NOT LIKE 'https://%'))
+    BEGIN
+        SELECT 400 AS status_code, N'RoutePath ไม่ถูกต้อง (ROUTE ต้องขึ้นต้นด้วย / , LINK ต้องขึ้นต้นด้วย http:// หรือ https://)' AS msg, CAST(NULL AS INT) AS id;
+        RETURN;
+    END
     IF @p_parent_menu_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.M_MENU WHERE MenuID = @p_parent_menu_id)
     BEGIN
         SELECT 400 AS status_code, N'ไม่พบเมนูหลัก' AS msg, CAST(NULL AS INT) AS id;
@@ -998,7 +1020,7 @@ BEGIN
         INSERT INTO dbo.M_MENU
             (MenuCode, MenuName, MenuType, RoutePath, Icon, ParentMenuID, SortOrder, OpenInNewTab, IsActive)
         VALUES
-            (@p_menu_code, @p_menu_name, @p_menu_type, NULLIF(@p_route_path, ''), NULLIF(@p_icon, ''),
+            (@p_menu_code, @p_menu_name, @p_menu_type, @p_route_path, NULLIF(@p_icon, ''),
              @p_parent_menu_id, ISNULL(@p_sort_order, 0), ISNULL(@p_open_in_new_tab, 0), ISNULL(@p_is_active, 1));
 
         SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg, CAST(SCOPE_IDENTITY() AS INT) AS id;
@@ -1557,6 +1579,18 @@ BEGIN
         RETURN;
     END
 
+    -- RoutePath : ROUTE ต้องเป็น path ในระบบ (ขึ้นต้น /), LINK ต้องเป็น http(s):// (กัน javascript: ฯลฯ), GROUP ไม่ใช้
+    SET @p_route_path = NULLIF(LTRIM(RTRIM(@p_route_path)), '');
+    IF @p_menu_type = N'GROUP'
+        SET @p_route_path = NULL;
+    ELSE IF @p_route_path IS NOT NULL
+         AND ((@p_menu_type = N'ROUTE' AND (LEFT(@p_route_path, 1) <> '/' OR LEFT(@p_route_path, 2) = '//'))
+           OR (@p_menu_type = N'LINK' AND @p_route_path NOT LIKE 'http://%' AND @p_route_path NOT LIKE 'https://%'))
+    BEGIN
+        SELECT 400 AS status_code, N'RoutePath ไม่ถูกต้อง (ROUTE ต้องขึ้นต้นด้วย / , LINK ต้องขึ้นต้นด้วย http:// หรือ https://)' AS msg;
+        RETURN;
+    END
+
     IF @p_parent_menu_id IS NOT NULL
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM dbo.M_MENU WHERE MenuID = @p_parent_menu_id)
@@ -1591,7 +1625,7 @@ BEGIN
         SET MenuCode     = @p_menu_code,
             MenuName     = @p_menu_name,
             MenuType     = @p_menu_type,
-            RoutePath    = NULLIF(@p_route_path, ''),
+            RoutePath    = @p_route_path,
             Icon         = NULLIF(@p_icon, ''),
             ParentMenuID = @p_parent_menu_id,
             SortOrder    = ISNULL(@p_sort_order, SortOrder),

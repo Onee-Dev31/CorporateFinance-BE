@@ -81,9 +81,22 @@ body เป็น `{ "params": { ... } }` เหมือน API อื่น �
 | วันที่ว่าง (`ending_date`, `cheque_date`, `exp_date`) | บันทึก `''` (= `0000-00-00`) | บันทึก `NULL` (แสดงผลเหมือนเดิม) |
 | ตัวเลขที่ว่าง (อัตราแลกเปลี่ยน, ยอดเงิน) | MySQL แปลงเป็น 0 | SP แปลงเป็น 0 เหมือนเดิม |
 | `update_at` | MySQL อัปเดตเอง (`ON UPDATE`) | SP ใส่ `GETDATE()` ให้ |
+| `POST api/master/company/update` ตรวจรหัสซ้ำ | ตรวจทุกครั้ง (บริษัทที่ SAP ซ้ำอยู่แล้วแก้ไม่ได้) | ตรวจเฉพาะช่องที่เปลี่ยนค่า, SAP ไม่นับบริษัทที่ลบแล้ว |
+| `GET api/adjust` field `description` | view ไม่มีคอลัมน์นี้ → ไม่ส่งกลับ | ส่งค่าจริงกลับไป |
+| บริษัทรหัส Old ซ้ำ (มีที่ลบแล้ว) ใน bond / รายงาน | view join ได้แถวซ้ำ / เลือกบริษัทแบบสุ่ม | ใช้บริษัทที่ยังไม่ถูกลบ แถวไม่ซ้ำ |
 | `POST api/bond/upload` | import ไฟล์ Excel ที่ fix ชื่อไว้ | ไม่ได้ย้ายมา (เป็นงาน import ครั้งเดียว) |
 | `GET api/user/auth` | อ่าน cookie ไม่ได้ (ไม่มี cookie-parser) | ตรวจ JWT จาก cookie `accessToken` ได้จริง |
 | `POST api/user/refresh` | ไม่เคยออก refresh token | ตอบ 401 เสมอ |
+| login ผู้ใช้ที่ถูกปิด (`is_active = '1'`) | login ได้ | ไม่ได้ |
 
-> **หมายเหตุด้านความปลอดภัย:** API เดิมไม่ได้บังคับ login ทุก endpoint (ยกเว้น `auth`) เวอร์ชันนี้คงพฤติกรรมเดิมไว้
-> ควรเพิ่มการตรวจ token ในขั้นถัดไป ซึ่งต้องแก้หน้าเว็บให้ส่ง cookie ด้วย (`withCredentials`)
+## ความปลอดภัย
+
+- API จัดการสิทธิ์ (role / menu / permission / user list) ต้อง login และมีสิทธิ์ในเมนู `ROLE_MANAGEMENT` / `MENU_MANAGEMENT` / `USER_MANAGEMENT`
+  (`[MenuPermission]` / `PermissionService`) → 401 / 403
+- `user/login`, `user/changepass` จำกัด 10 ครั้งต่อนาทีต่อ IP (429) ถ้าวางหลัง reverse proxy ต้องตั้ง forwarded headers ไม่อย่างนั้นทุกคนจะนับเป็น IP เดียวกัน
+- รหัสผ่าน bcrypt cost 11 : hash เดิมจาก Node (cost 6) ยัง login ได้ และถูก hash ใหม่อัตโนมัติตอน login สำเร็จ
+- ผู้ใช้ที่ถูกปิด (`user.is_active = '1'`) login / auth / changepass ไม่ได้ และไม่ได้สิทธิ์เมนู
+- cookie `accessToken` : HttpOnly, SameSite=Lax, Secure เมื่อเรียกผ่าน HTTPS (ขึ้นใช้งานจริงควรเปิด HTTPS)
+- เมนู : ROUTE ต้องขึ้นต้นด้วย `/`, LINK ต้องเป็น `http(s)://` (กัน `javascript:`)
+- **API เดิม (bond, interest, adjust, master) ยังไม่บังคับ login** เหมือน Node เดิม ต้องรอหน้าเว็บส่ง cookie (`withCredentials`) ก่อน
+- ถ้า admin ตัดสิทธิ์จัดการของทุกคนออกหมด จะเข้าหน้าจัดการไม่ได้ แก้ได้โดยรัน `SQL/Seed_Permission.sql` อีกรอบ

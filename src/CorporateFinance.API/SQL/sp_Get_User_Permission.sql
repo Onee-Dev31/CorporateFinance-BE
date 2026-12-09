@@ -4,7 +4,8 @@
 --   สิทธิ์จริง = T_USER_PERMISSION ถ้ามีแถวของเมนูนั้น (IsOverride = 1)
 --               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (เฉพาะ role ที่ IsActive = 1)
 --               ไม่มีทั้งคู่ → ไม่มีสิทธิ์
---   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login)
+--   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login / ตรวจสิทธิ์)
+--                     ผู้ใช้ที่ถูกปิด (is_active <> '0') ได้ผลว่าง
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Get_User_Permission
     @p_user_id      INT,
@@ -18,6 +19,11 @@ BEGIN
     FROM dbo.T_USER_ROLE AS ur
     LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = ur.RoleID
     WHERE ur.UserID = @p_user_id;
+
+    -- ผู้ใช้ต้องยังใช้งานอยู่ (user.is_active = '0')
+    DECLARE @user_ok BIT = CASE WHEN EXISTS (SELECT 1 FROM dbo.[user]
+                                             WHERE user_id = @p_user_id AND ISNULL(is_active, '0') = '0')
+                                THEN 1 ELSE 0 END;
 
     WITH tree AS (
         SELECT m.MenuID, 0 AS MenuLevel,
@@ -54,7 +60,7 @@ BEGIN
            p.IsOverride, p.IsVisible, p.CanView, p.CanCreate, p.CanEdit, p.CanDelete, p.CanExport
     FROM p
     WHERE ISNULL(@p_only_granted, 0) = 0
-       OR (p.IsActive = 1
+       OR (@user_ok = 1 AND p.IsActive = 1
            AND (p.IsVisible = 1 OR p.CanView = 1 OR p.CanCreate = 1 OR p.CanEdit = 1 OR p.CanDelete = 1 OR p.CanExport = 1))
     ORDER BY p.SortPath
     OPTION (MAXRECURSION 100);

@@ -5,6 +5,7 @@ using CorporateFinance.API.Data;
 using CorporateFinance.API.Models;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
@@ -15,9 +16,12 @@ namespace CorporateFinance.API.Controllers;
 public class UserController(IDbConnectionFactory db, IConfiguration config) : ControllerBase
 {
     public const string AccessTokenCookie = "accessToken";
-    private const int BcryptRounds = 6;   // เท่ากับ Node เดิม
+    public const string LoginRateLimit = "login";
+    // Node เดิมใช้ 6 (ต่ำเกินไป) → รหัสเดิมยัง login ได้ และจะ hash ใหม่ด้วยค่านี้ตอน login สำเร็จ
+    private const int BcryptRounds = 11;
 
     [HttpPost("login")]
+    [EnableRateLimiting(LoginRateLimit)]
     public async Task<IActionResult> Login([FromBody] LoginRequest req)
     {
         using var conn = db.CreateConnection();
@@ -28,6 +32,12 @@ public class UserController(IDbConnectionFactory db, IConfiguration config) : Co
         if (rows.Count == 0 || !VerifyPassword(req.Pass, rows[0].Password))
             return Unauthorized(new { message = "ไม่พบข้อมูล Username หรือ Password" });
 
+        // hash เดิม cost ต่ำ → hash ใหม่ (รหัสผ่านเดิมยังใช้ได้)
+        if (BCrypt.Net.BCrypt.PasswordNeedsRehash(rows[0].Password, BcryptRounds))
+            await conn.ExecuteAsync("sp_Update_Login_Password",
+                new { p_user_id = rows[0].UserId.ToString(), p_password = BCrypt.Net.BCrypt.HashPassword(req.Pass, BcryptRounds) },
+                commandType: CommandType.StoredProcedure);
+
         var hours = config.GetValue("Jwt:ExpireHours", 3);
         var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -36,16 +46,15 @@ public class UserController(IDbConnectionFactory db, IConfiguration config) : Co
             SigningCredentials = new SigningCredentials(
                 new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config["Jwt:Secret"]!)), SecurityAlgorithms.HmacSha256)
         });
-        Response.Cookies.Append(AccessTokenCookie, token, new CookieOptions
-        {
-            HttpOnly = true,
-            MaxAge = TimeSpan.FromHours(hours)
-        });
+        var cookie = AuthCookieOptions();
+        cookie.MaxAge = TimeSpan.FromHours(hours);
+        Response.Cookies.Append(AccessTokenCookie, token, cookie);
 
         return Ok(ToUsers(rows));
     }
 
     [HttpPost("changepass")]
+    [EnableRateLimiting(LoginRateLimit)]
     public async Task<IActionResult> ChangePassword([FromBody] ParamsBody<ChangePassParams> body)
     {
         var p = body.Params;
@@ -86,9 +95,17 @@ public class UserController(IDbConnectionFactory db, IConfiguration config) : Co
     [HttpPost("logout")]
     public IActionResult Logout()
     {
-        Response.Cookies.Delete(AccessTokenCookie);
+        Response.Cookies.Delete(AccessTokenCookie, AuthCookieOptions());
         return Ok();
     }
+
+    // httpOnly + SameSite=Lax (กัน CSRF จากเว็บอื่น) + Secure เมื่อเรียกผ่าน HTTPS
+    private CookieOptions AuthCookieOptions() => new()
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = Request.IsHttps
+    };
 
     private static bool VerifyPassword(string? password, string? hash)
     {

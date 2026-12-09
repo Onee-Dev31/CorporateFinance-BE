@@ -69,7 +69,8 @@ BEGIN
                ISNULL(a.exp_reason, '')  AS exp_reason
         FROM dbo.bond AS a
         OUTER APPLY (SELECT TOP (1) x.ledger_name, x.company_name
-                     FROM dbo.company AS x WHERE x.company_code_old = a.company_code) AS co
+                     FROM dbo.company AS x WHERE x.company_code_old = a.company_code
+                     ORDER BY x.is_delete) AS co   -- ใช้บริษัทที่ยังไม่ถูกลบก่อน
         LEFT JOIN dbo.institute      AS c ON a.ins_code = c.ins_code
         LEFT JOIN dbo.institute_type AS g ON c.ins_type = g.ins_type_id
         LEFT JOIN dbo.doc_type       AS f ON a.doc_type_code = f.doc_type_code

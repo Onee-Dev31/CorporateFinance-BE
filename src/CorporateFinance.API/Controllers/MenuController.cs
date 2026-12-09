@@ -1,6 +1,8 @@
 using System.Data;
 using CorporateFinance.API.Data;
+using CorporateFinance.API.Helpers;
 using CorporateFinance.API.Models;
+using CorporateFinance.API.Services;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,9 +11,10 @@ namespace CorporateFinance.API.Controllers;
 // จัดการเมนู (M_MENU) : รายการเรียงตาม tree (เมนูหลัก → เมนูย่อย ตาม SortOrder)
 [ApiController]
 [Route("api/menu")]
-public class MenuController(IDbConnectionFactory db) : ControllerBase
+public class MenuController(IDbConnectionFactory db, PermissionService permissions) : ControllerBase
 {
     [HttpGet]
+    [MenuPermission(Perm.View, MenuCodes.MenuManagement)]
     public async Task<IActionResult> List([FromQuery] bool? active)
     {
         using var conn = db.CreateConnection();
@@ -22,6 +25,7 @@ public class MenuController(IDbConnectionFactory db) : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [MenuPermission(Perm.View, MenuCodes.MenuManagement)]
     public async Task<IActionResult> Get(int id)
     {
         using var conn = db.CreateConnection();
@@ -32,6 +36,7 @@ public class MenuController(IDbConnectionFactory db) : ControllerBase
     }
 
     [HttpPost("create")]
+    [MenuPermission(Perm.Create, MenuCodes.MenuManagement)]
     public async Task<IActionResult> Create([FromBody] ParamsBody<MenuParams> body)
     {
         var p = body.Params;
@@ -51,6 +56,8 @@ public class MenuController(IDbConnectionFactory db) : ControllerBase
         var p = body.Params;
         if (p?.MenuID is null || string.IsNullOrWhiteSpace(p.Action))
             return BadRequest(new { msg = "กรุณาระบุ Action และ MenuID" });
+        if (await permissions.CheckAsync(User, PermissionService.ActionPerm(p.Action), MenuCodes.MenuManagement) is { } denied)
+            return denied;
 
         var dp = ToSpParams(p);
         dp.Add("p_action", p.Action);

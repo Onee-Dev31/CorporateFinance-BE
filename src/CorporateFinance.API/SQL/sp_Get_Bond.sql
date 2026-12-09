@@ -46,7 +46,8 @@ BEGIN
            a.exp_reason
     FROM dbo.bond AS a
     OUTER APPLY (SELECT TOP (1) co.ledger_name, co.company_name
-                 FROM dbo.company AS co WHERE co.company_code_old = a.company_code) AS b
+                 FROM dbo.company AS co WHERE co.company_code_old = a.company_code
+                 ORDER BY co.is_delete) AS b   -- มีบริษัทรหัสซ้ำ (ที่ลบแล้ว) → ใช้บริษัทที่ยังไม่ถูกลบก่อน
     LEFT JOIN dbo.institute      AS c  ON a.ins_code = c.ins_code
     LEFT JOIN dbo.institute_type AS e  ON c.ins_type = e.ins_type_id
     LEFT JOIN dbo.note_type      AS nt ON a.note_type_id = nt.note_type_id
