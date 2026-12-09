@@ -22,7 +22,7 @@ BEGIN
         SELECT 400 AS status_code, N'ACTION ต้องเป็น SAVE หรือ RESET' AS msg;
         RETURN;
     END
-    IF NOT EXISTS (SELECT 1 FROM dbo.[user] WHERE user_id = @p_user_id)
+    IF NOT EXISTS (SELECT 1 FROM dbo.T_USER WHERE UserID = @p_user_id)
     BEGIN
         SELECT 404 AS status_code, N'ไม่พบข้อมูลผู้ใช้' AS msg;
         RETURN;

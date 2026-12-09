@@ -1,7 +1,7 @@
 -- =============================================
 -- sp_Update_Role : แก้ไข / ลบสิทธิ์ (POST api/role/update)
 --   @p_action : 'UPDATE' = แก้ไข, 'DELETE' = ลบ role พร้อมสิทธิ์เมนูของ role นั้น
---               (ลบไม่ได้ถ้ายังมี user ใช้ role นี้อยู่ใน T_USER_ROLE)
+--               (ลบไม่ได้ถ้ายังมี user ใช้ role นี้อยู่ใน T_USER)
 --   คืนค่า status_code (200 / 400 / 404 / 409) + msg
 -- =============================================
 DROP PROCEDURE IF EXISTS dbo.sp_Delete_Role;   -- รวมเข้ามาใน SP นี้แล้ว
@@ -31,7 +31,7 @@ BEGIN
 
     IF @p_action = N'DELETE'
     BEGIN
-        IF EXISTS (SELECT 1 FROM dbo.T_USER_ROLE WHERE RoleID = @p_role_id)
+        IF EXISTS (SELECT 1 FROM dbo.T_USER WHERE RoleID = @p_role_id)
         BEGIN
             SELECT 409 AS status_code, N'มีผู้ใช้ที่ใช้สิทธิ์นี้อยู่ ต้องเปลี่ยนสิทธิ์ของผู้ใช้ก่อน' AS msg;
             RETURN;

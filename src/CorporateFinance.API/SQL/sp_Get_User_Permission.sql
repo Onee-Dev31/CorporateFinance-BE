@@ -2,10 +2,10 @@
 -- sp_Get_User_Permission : สิทธิ์จริงของผู้ใช้ต่อทุกเมนู เรียงตาม tree
 --   (GET api/permission/user, GET api/permission/me)
 --   สิทธิ์จริง = T_USER_PERMISSION ถ้ามีแถวของเมนูนั้น (IsOverride = 1)
---               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (เฉพาะ role ที่ IsActive = 1)
+--               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (T_USER.RoleID, เฉพาะ role ที่ IsActive = 1)
 --               ไม่มีทั้งคู่ → ไม่มีสิทธิ์
 --   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login / ตรวจสิทธิ์)
---                     ผู้ใช้ที่ถูกปิด (is_active <> '0') ได้ผลว่าง
+--                     ผู้ใช้ที่ถูกปิด (T_USER.IsActive = 0) ได้ผลว่าง
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Get_User_Permission
     @p_user_id      INT,
@@ -14,16 +14,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    DECLARE @role_id INT, @role_active BIT = 0;
-    SELECT @role_id = ur.RoleID, @role_active = ISNULL(r.IsActive, 0)
-    FROM dbo.T_USER_ROLE AS ur
-    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = ur.RoleID
-    WHERE ur.UserID = @p_user_id;
-
-    -- ผู้ใช้ต้องยังใช้งานอยู่ (user.is_active = '0')
-    DECLARE @user_ok BIT = CASE WHEN EXISTS (SELECT 1 FROM dbo.[user]
-                                             WHERE user_id = @p_user_id AND ISNULL(is_active, '0') = '0')
-                                THEN 1 ELSE 0 END;
+    -- role ของผู้ใช้ (T_USER.RoleID) + ผู้ใช้ต้องยังใช้งานอยู่ (T_USER.IsActive = 1)
+    DECLARE @role_id INT, @role_active BIT = 0, @user_ok BIT = 0;
+    SELECT @role_id = u.RoleID, @role_active = ISNULL(r.IsActive, 0), @user_ok = u.IsActive
+    FROM dbo.T_USER AS u
+    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = u.RoleID
+    WHERE u.UserID = @p_user_id;
 
     WITH tree AS (
         SELECT m.MenuID, 0 AS MenuLevel,

@@ -354,40 +354,6 @@ END
 GO
 
 -- =============================================
--- sp_Get_Login_By_UserId : ข้อมูล login จาก user_id (user/auth, user/changepass)
--- =============================================
-CREATE OR ALTER PROCEDURE dbo.sp_Get_Login_By_UserId
-    @p_user_id NVARCHAR(20)
-AS
-BEGIN
-    SET NOCOUNT ON;
-
-    SELECT a.user_id, RTRIM(b.company_code) AS lob, b.name, b.lastname, a.password
-    FROM dbo.[login] AS a
-    LEFT JOIN dbo.[user] AS b ON a.user_id = b.user_id
-    WHERE a.user_id = TRY_CAST(@p_user_id AS INT)
-      AND ISNULL(b.is_active, '0') = '0';   -- ผู้ใช้ที่ถูกปิด (is_active = '1') ใช้งานไม่ได้
-END
-GO
-
--- =============================================
--- sp_Get_Login_By_UserName : ข้อมูล login (ใช้ตรวจรหัสผ่านตอน login)
--- =============================================
-CREATE OR ALTER PROCEDURE dbo.sp_Get_Login_By_UserName
-    @p_user_name NVARCHAR(50)
-AS
-BEGIN
-    SET NOCOUNT ON;
-
-    SELECT a.user_id, RTRIM(b.company_code) AS lob, b.name, b.lastname, a.password
-    FROM dbo.[login] AS a
-    LEFT JOIN dbo.[user] AS b ON a.user_id = b.user_id
-    WHERE a.user_name = @p_user_name
-      AND ISNULL(b.is_active, '0') = '0';   -- ผู้ใช้ที่ถูกปิด (is_active = '1') login ไม่ได้
-END
-GO
-
--- =============================================
 -- sp_Get_Menu : รายการเมนู เรียงตามลำดับ tree (GET api/menu, GET api/menu/{id})
 --   @p_menu_id   : NULL = ทั้งหมด
 --   @p_is_active : NULL = ทั้งหมด
@@ -710,9 +676,8 @@ END
 GO
 
 -- =============================================
--- sp_Get_User_List : รายชื่อผู้ใช้พร้อม role (GET api/user/list)
+-- sp_Get_User_List : ผู้ใช้ใน T_USER พร้อม role (GET api/user/list, GET api/user/auth)
 --   @p_user_id : NULL = ทั้งหมด
---   IsActive   : user.is_active '0' = ใช้งาน
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Get_User_List
     @p_user_id INT = NULL
@@ -720,20 +685,21 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SELECT u.user_id               AS UserID,
-           RTRIM(u.user_name)      AS UserName,
-           u.name                  AS Name,
-           u.lastname              AS Lastname,
-           RTRIM(u.company_code)   AS Lob,
-           CAST(CASE WHEN u.is_active = '0' THEN 1 ELSE 0 END AS BIT) AS IsActive,
-           r.RoleID,
+    SELECT u.UserID,
+           u.Username,
+           u.DisplayName,
+           u.Email,
+           u.EmployeeCode,
+           RTRIM(u.CompanyCode) AS Lob,
+           u.IsActive,
+           u.RoleID,
            r.RoleCode,
-           r.RoleName
-    FROM dbo.[user] AS u
-    LEFT JOIN dbo.T_USER_ROLE AS ur ON ur.UserID = u.user_id
-    LEFT JOIN dbo.M_ROLE      AS r  ON r.RoleID = ur.RoleID
-    WHERE (@p_user_id IS NULL OR u.user_id = @p_user_id)
-    ORDER BY u.user_id;
+           r.RoleName,
+           u.LastLoginDate
+    FROM dbo.T_USER AS u
+    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = u.RoleID
+    WHERE (@p_user_id IS NULL OR u.UserID = @p_user_id)
+    ORDER BY u.UserID;
 END
 GO
 
@@ -741,10 +707,10 @@ GO
 -- sp_Get_User_Permission : สิทธิ์จริงของผู้ใช้ต่อทุกเมนู เรียงตาม tree
 --   (GET api/permission/user, GET api/permission/me)
 --   สิทธิ์จริง = T_USER_PERMISSION ถ้ามีแถวของเมนูนั้น (IsOverride = 1)
---               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (เฉพาะ role ที่ IsActive = 1)
+--               ไม่มี → T_ROLE_PERMISSION ของ role ผู้ใช้ (T_USER.RoleID, เฉพาะ role ที่ IsActive = 1)
 --               ไม่มีทั้งคู่ → ไม่มีสิทธิ์
 --   @p_only_granted : 1 = เฉพาะเมนูที่ใช้งานอยู่และมีสิทธิ์อย่างน้อย 1 ช่อง (ใช้สร้างเมนูของคนที่ login / ตรวจสิทธิ์)
---                     ผู้ใช้ที่ถูกปิด (is_active <> '0') ได้ผลว่าง
+--                     ผู้ใช้ที่ถูกปิด (T_USER.IsActive = 0) ได้ผลว่าง
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Get_User_Permission
     @p_user_id      INT,
@@ -753,16 +719,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    DECLARE @role_id INT, @role_active BIT = 0;
-    SELECT @role_id = ur.RoleID, @role_active = ISNULL(r.IsActive, 0)
-    FROM dbo.T_USER_ROLE AS ur
-    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = ur.RoleID
-    WHERE ur.UserID = @p_user_id;
-
-    -- ผู้ใช้ต้องยังใช้งานอยู่ (user.is_active = '0')
-    DECLARE @user_ok BIT = CASE WHEN EXISTS (SELECT 1 FROM dbo.[user]
-                                             WHERE user_id = @p_user_id AND ISNULL(is_active, '0') = '0')
-                                THEN 1 ELSE 0 END;
+    -- role ของผู้ใช้ (T_USER.RoleID) + ผู้ใช้ต้องยังใช้งานอยู่ (T_USER.IsActive = 1)
+    DECLARE @role_id INT, @role_active BIT = 0, @user_ok BIT = 0;
+    SELECT @role_id = u.RoleID, @role_active = ISNULL(r.IsActive, 0), @user_ok = u.IsActive
+    FROM dbo.T_USER AS u
+    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = u.RoleID
+    WHERE u.UserID = @p_user_id;
 
     WITH tree AS (
         SELECT m.MenuID, 0 AS MenuLevel,
@@ -1069,6 +1031,75 @@ END
 GO
 
 -- =============================================
+-- sp_Insert_User : เพิ่มผู้ใช้ใน T_USER (POST api/user/create)
+--   @p_username : AD username (ใช้ login SSO)
+--   คืนค่า status_code (200 / 404 / 409) + msg + id (UserID ใหม่)
+-- =============================================
+CREATE OR ALTER PROCEDURE dbo.sp_Insert_User
+    @p_username      NVARCHAR(100),
+    @p_display_name  NVARCHAR(200),
+    @p_email         NVARCHAR(255) = NULL,
+    @p_employee_code NVARCHAR(50)  = NULL,
+    @p_company_code  NVARCHAR(4),
+    @p_role_id       INT,
+    @p_create_by     NVARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (SELECT 1 FROM dbo.T_USER WHERE Username = @p_username)
+    BEGIN
+        SELECT 409 AS status_code, N'Username นี้มีอยู่แล้ว' AS msg, CAST(NULL AS INT) AS id;
+        RETURN;
+    END
+    IF NOT EXISTS (SELECT 1 FROM dbo.M_ROLE WHERE RoleID = @p_role_id)
+    BEGIN
+        SELECT 404 AS status_code, N'ไม่พบข้อมูลสิทธิ์' AS msg, CAST(NULL AS INT) AS id;
+        RETURN;
+    END
+
+    BEGIN TRY
+        INSERT INTO dbo.T_USER (Username, DisplayName, Email, EmployeeCode, CompanyCode, RoleID, IsActive, CreatedBy)
+        VALUES (@p_username, @p_display_name, NULLIF(@p_email, ''), NULLIF(@p_employee_code, ''),
+                @p_company_code, @p_role_id, 1, @p_create_by);
+
+        SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg, CAST(SCOPE_IDENTITY() AS INT) AS id;
+    END TRY
+    BEGIN CATCH
+        IF ERROR_NUMBER() IN (2601, 2627)   -- UX_T_USER_Username
+            SELECT 409 AS status_code, N'Username นี้มีอยู่แล้ว' AS msg, CAST(NULL AS INT) AS id;
+        ELSE
+            THROW;
+    END CATCH
+END
+GO
+
+-- =============================================
+-- sp_Login_T_User : หลังผ่าน SSO แล้ว เช็คว่า user มีสิทธิ์เข้าระบบนี้ (POST api/auth/login)
+--   @p_username : AD username ที่ได้จาก token ของ SSO
+--   มีสิทธิ์ (T_USER.IsActive = 1) → 1 แถว + บันทึก LastLoginDate, ไม่มีสิทธิ์ → 0 แถว
+-- =============================================
+CREATE OR ALTER PROCEDURE dbo.sp_Login_T_User
+    @p_username NVARCHAR(100)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @user_id INT = (SELECT UserID FROM dbo.T_USER WHERE Username = @p_username AND IsActive = 1);
+    IF @user_id IS NULL
+        RETURN;
+
+    UPDATE dbo.T_USER SET LastLoginDate = SYSDATETIME() WHERE UserID = @user_id;
+
+    SELECT u.UserID, u.Username, u.DisplayName, u.Email, u.EmployeeCode,
+           RTRIM(u.CompanyCode) AS Lob, u.RoleID, r.RoleName
+    FROM dbo.T_USER AS u
+    LEFT JOIN dbo.M_ROLE AS r ON r.RoleID = u.RoleID
+    WHERE u.UserID = @user_id;
+END
+GO
+
+-- =============================================
 -- sp_Save_Role_Permission : บันทึกสิทธิ์ของ role หลายเมนูพร้อมกัน (POST api/permission/save)
 --   @p_permissions : JSON array [{ "MenuID":1, "IsVisible":true, "CanView":true, "CanCreate":false,
 --                                  "CanEdit":false, "CanDelete":false, "CanExport":false }, ...]
@@ -1177,7 +1208,7 @@ BEGIN
         SELECT 400 AS status_code, N'ACTION ต้องเป็น SAVE หรือ RESET' AS msg;
         RETURN;
     END
-    IF NOT EXISTS (SELECT 1 FROM dbo.[user] WHERE user_id = @p_user_id)
+    IF NOT EXISTS (SELECT 1 FROM dbo.T_USER WHERE UserID = @p_user_id)
     BEGIN
         SELECT 404 AS status_code, N'ไม่พบข้อมูลผู้ใช้' AS msg;
         RETURN;
@@ -1267,48 +1298,33 @@ END
 GO
 
 -- =============================================
--- sp_Save_User_Role : กำหนด role ให้ผู้ใช้ (POST api/user/role)
---   @p_role_id : NULL = เอา role ออกจากผู้ใช้
---   คืนค่า status_code (200 / 404) + msg
+-- sp_Save_User_Role : เปลี่ยน role ของผู้ใช้ (T_USER.RoleID) (POST api/user/role)
+--   คืนค่า status_code (200 / 400 / 404) + msg
 -- =============================================
 CREATE OR ALTER PROCEDURE dbo.sp_Save_User_Role
-    @p_user_id INT,
-    @p_role_id INT = NULL
+    @p_user_id   INT,
+    @p_role_id   INT,
+    @p_action_by NVARCHAR(100) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.[user] WHERE user_id = @p_user_id)
+    IF NOT EXISTS (SELECT 1 FROM dbo.T_USER WHERE UserID = @p_user_id)
     BEGIN
         SELECT 404 AS status_code, N'ไม่พบข้อมูลผู้ใช้' AS msg;
         RETURN;
     END
-
-    IF @p_role_id IS NULL
-    BEGIN
-        DELETE FROM dbo.T_USER_ROLE WHERE UserID = @p_user_id;
-        SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg;
-        RETURN;
-    END
-
     IF NOT EXISTS (SELECT 1 FROM dbo.M_ROLE WHERE RoleID = @p_role_id)
     BEGIN
-        SELECT 404 AS status_code, N'ไม่พบข้อมูลสิทธิ์' AS msg;
+        SELECT 400 AS status_code, N'ไม่พบข้อมูลสิทธิ์' AS msg;
         RETURN;
     END
 
-    BEGIN TRY
-        BEGIN TRANSACTION;
-        UPDATE dbo.T_USER_ROLE SET RoleID = @p_role_id WHERE UserID = @p_user_id;
-        IF @@ROWCOUNT = 0
-            INSERT INTO dbo.T_USER_ROLE (UserID, RoleID) VALUES (@p_user_id, @p_role_id);
-        COMMIT TRANSACTION;
-        SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg;
-    END TRY
-    BEGIN CATCH
-        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        THROW;
-    END CATCH
+    UPDATE dbo.T_USER
+    SET RoleID = @p_role_id, ModifiedBy = @p_action_by, ModifiedDate = SYSDATETIME()
+    WHERE UserID = @p_user_id;
+
+    SELECT 200 AS status_code, N'บันทึกข้อมูลสำเร็จ' AS msg;
 END
 GO
 
@@ -1494,19 +1510,6 @@ END
 GO
 
 -- =============================================
--- sp_Update_Login_Password : เปลี่ยนรหัสผ่าน (@p_password = bcrypt hash)
--- =============================================
-CREATE OR ALTER PROCEDURE dbo.sp_Update_Login_Password
-    @p_user_id  NVARCHAR(20),
-    @p_password NVARCHAR(MAX)
-AS
-BEGIN
-    SET NOCOUNT ON;
-    UPDATE dbo.[login] SET password = @p_password, update_at = GETDATE() WHERE user_id = TRY_CAST(@p_user_id AS INT);
-END
-GO
-
--- =============================================
 -- sp_Update_Menu : แก้ไข / ลบเมนู (POST api/menu/update)
 --   @p_action : 'UPDATE' = แก้ไข (เมนูหลักต้องมีอยู่ และต้องไม่ใช่ตัวเอง / เมนูย่อยของตัวเอง กัน tree วน)
 --               'DELETE' = ลบเมนูพร้อมสิทธิ์ของเมนูนั้น (ทั้ง role และ user) (ลบไม่ได้ถ้ายังมีเมนูย่อย)
@@ -1647,7 +1650,7 @@ GO
 -- =============================================
 -- sp_Update_Role : แก้ไข / ลบสิทธิ์ (POST api/role/update)
 --   @p_action : 'UPDATE' = แก้ไข, 'DELETE' = ลบ role พร้อมสิทธิ์เมนูของ role นั้น
---               (ลบไม่ได้ถ้ายังมี user ใช้ role นี้อยู่ใน T_USER_ROLE)
+--               (ลบไม่ได้ถ้ายังมี user ใช้ role นี้อยู่ใน T_USER)
 --   คืนค่า status_code (200 / 400 / 404 / 409) + msg
 -- =============================================
 DROP PROCEDURE IF EXISTS dbo.sp_Delete_Role;   -- รวมเข้ามาใน SP นี้แล้ว
@@ -1677,7 +1680,7 @@ BEGIN
 
     IF @p_action = N'DELETE'
     BEGIN
-        IF EXISTS (SELECT 1 FROM dbo.T_USER_ROLE WHERE RoleID = @p_role_id)
+        IF EXISTS (SELECT 1 FROM dbo.T_USER WHERE RoleID = @p_role_id)
         BEGIN
             SELECT 409 AS status_code, N'มีผู้ใช้ที่ใช้สิทธิ์นี้อยู่ ต้องเปลี่ยนสิทธิ์ของผู้ใช้ก่อน' AS msg;
             RETURN;
@@ -1725,6 +1728,65 @@ BEGIN
         ELSE
             THROW;
     END CATCH
+END
+GO
+
+-- =============================================
+-- sp_Update_User : แก้ไขผู้ใช้ใน T_USER (POST api/user/update)
+--   @p_action : UPDATE = แก้ Username / ชื่อที่แสดง / อีเมล / รหัสพนักงาน / LOB
+--               ACTIVE = เปิด/ปิดใช้งาน (@p_is_active 1 = ใช้งาน, 0 = ปิด)
+--   (เปลี่ยน role ใช้ api/user/role)
+--   คืนค่า status_code (200 / 400 / 404 / 409) + msg
+-- =============================================
+CREATE OR ALTER PROCEDURE dbo.sp_Update_User
+    @p_action        NVARCHAR(10),
+    @p_user_id       INT,
+    @p_username      NVARCHAR(100) = NULL,
+    @p_display_name  NVARCHAR(200) = NULL,
+    @p_email         NVARCHAR(255) = NULL,
+    @p_employee_code NVARCHAR(50)  = NULL,
+    @p_company_code  NVARCHAR(4)   = NULL,
+    @p_is_active     BIT = NULL,
+    @p_modify_by     NVARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.T_USER WHERE UserID = @p_user_id)
+    BEGIN
+        SELECT 404 AS status_code, N'ไม่พบข้อมูลผู้ใช้' AS msg;
+        RETURN;
+    END
+
+    IF @p_action = 'UPDATE'
+    BEGIN
+        IF EXISTS (SELECT 1 FROM dbo.T_USER WHERE Username = @p_username AND UserID <> @p_user_id)
+        BEGIN
+            SELECT 409 AS status_code, N'Username นี้มีอยู่แล้ว' AS msg;
+            RETURN;
+        END
+
+        UPDATE dbo.T_USER
+        SET Username     = @p_username,
+            DisplayName  = @p_display_name,
+            Email        = NULLIF(@p_email, ''),
+            EmployeeCode = NULLIF(@p_employee_code, ''),
+            CompanyCode  = @p_company_code,
+            ModifiedBy   = @p_modify_by,
+            ModifiedDate = SYSDATETIME()
+        WHERE UserID = @p_user_id;
+        SELECT 200 AS status_code, N'แก้ไขข้อมูลสำเร็จ' AS msg;
+    END
+    ELSE IF @p_action = 'ACTIVE' AND @p_is_active IS NOT NULL
+    BEGIN
+        UPDATE dbo.T_USER
+        SET IsActive = @p_is_active, ModifiedBy = @p_modify_by, ModifiedDate = SYSDATETIME()
+        WHERE UserID = @p_user_id;
+        SELECT 200 AS status_code,
+               CASE WHEN @p_is_active = 1 THEN N'เปิดใช้งานผู้ใช้สำเร็จ' ELSE N'ปิดใช้งานผู้ใช้สำเร็จ' END AS msg;
+    END
+    ELSE
+        SELECT 400 AS status_code, N'Action ไม่ถูกต้อง' AS msg;
 END
 GO
 

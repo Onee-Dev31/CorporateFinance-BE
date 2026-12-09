@@ -27,6 +27,15 @@ builder.Services.AddSingleton<IDbConnectionFactory, DbConnectionFactory>();
 builder.Services.AddSingleton<BondReportService>();
 builder.Services.AddSingleton<PermissionService>();
 
+// Auth API กลาง (SSO) : SkipSslValidation = true เฉพาะกรณี server ใช้ cert ที่เครื่องนี้ไม่เชื่อถือ (ควรติดตั้ง cert แทน)
+var skipSsl = builder.Configuration.GetValue("AuthApi:SkipSslValidation", false);
+builder.Services.AddHttpClient(SsoAuthService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        ServerCertificateCustomValidationCallback = skipSsl ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator : null
+    });
+builder.Services.AddSingleton<SsoAuthService>();
+
 builder.Services
     .AddControllers(o => o.ModelMetadataDetailsProviders.Add(new KeepEmptyStringMetadataProvider()))
     .AddJsonOptions(o =>
@@ -57,7 +66,7 @@ builder.Services
         {
             OnMessageReceived = ctx =>
             {
-                ctx.Token = ctx.Request.Cookies[UserController.AccessTokenCookie];
+                ctx.Token = ctx.Request.Cookies[AuthCookie.Name];
                 return Task.CompletedTask;
             }
         };
@@ -72,13 +81,13 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
     .AllowAnyHeader()
     .AllowAnyMethod()));
 
-// จำกัดการลอง login / เปลี่ยนรหัสผ่าน : 10 ครั้งต่อนาทีต่อ IP (กันเดารหัสผ่าน)
+// จำกัดการลอง login : 10 ครั้งต่อนาทีต่อ IP (กันเดารหัสผ่าน)
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsJsonAsync(
         new { message = "ทำรายการบ่อยเกินไป กรุณารอ 1 นาทีแล้วลองใหม่" }, ct));
-    o.AddPolicy(UserController.LoginRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
+    o.AddPolicy(AuthController.LoginRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });

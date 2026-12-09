@@ -21,6 +21,13 @@ API เดิมทุกตัวยังใช้ได้เหมือน�
 
 ## 2. งานที่ต้องทำ
 
+### 2.0 เปลี่ยน login เป็น SSO (จำเป็น)
+
+- เปลี่ยน URL login จาก `POST api/user/login` เป็น **`POST api/auth/login`** body เหมือนเดิม `{ "user": "...", "pass": "..." }` ผู้ใช้กรอก username / password ของ AD
+- ผลลัพธ์ยังมี `user_id`, `lob`, `name`, `lastname` เหมือนเดิม และเพิ่ม `username`, `display_name`, `email`, `role_id`, `role_name`
+- ผิดพลาดได้ `{ "message": "..." }` ให้แสดงข้อความได้เลย : 401 รหัสผ่านผิด, 403 ไม่มีสิทธิ์เข้าระบบนี้ (ไม่มีใน `T_USER` หรือถูกปิด), 503 ระบบ SSO ใช้ไม่ได้
+- **ลบหน้าเปลี่ยนรหัสผ่าน** (`api/user/changepass` ไม่มีแล้ว) และเมนู `CHANGE_PASSWORD` ถ้ามี
+
 ### 2.1 ส่ง cookie ไปกับทุก request (จำเป็น)
 
 หลัง login แล้ว backend จะเก็บ token ไว้ใน cookie `accessToken` แบบ httpOnly หน้าบ้านจึงต้องส่ง cookie กลับไปทุกครั้ง
@@ -94,7 +101,7 @@ fetch(url, { credentials: 'include' });
 | 400 | ข้อมูลไม่ครบหรือไม่ถูกต้อง |
 | 401 | ยังไม่ได้ login หรือ token หมดอายุ → ไปหน้า login |
 | 403 | ไม่มีสิทธิ์ใช้งาน |
-| 429 | login / เปลี่ยนรหัสผ่านบ่อยเกินไป (เกิน 10 ครั้งต่อนาที) ให้แสดง `message` แล้วรอ 1 นาที |
+| 429 | login บ่อยเกินไป (เกิน 10 ครั้งต่อนาที) ให้แสดง `message` แล้วรอ 1 นาที |
 | 404 | ไม่พบข้อมูล |
 | 409 | ข้อมูลซ้ำ หรือลบไม่ได้เพราะยังถูกใช้งานอยู่ |
 
@@ -171,14 +178,31 @@ fetch(url, { credentials: 'include' });
 
 ### ผู้ใช้และ Role
 
-`GET api/user/list` ถ้ายังไม่ได้กำหนด role จะได้ `RoleID` เป็น null
+ผู้ใช้อยู่ในตาราง `T_USER` ทุกคนต้องมี role 1 role, `Username` = AD username ที่ใช้ login
+
+`GET api/user/list`
 
 ```json
-[{ "UserID": 1, "UserName": "admin1", "Name": "...", "Lastname": "...", "Lob": "0100",
-   "IsActive": true, "RoleID": 1, "RoleCode": "SystemAdmin", "RoleName": "System Administrator" }]
+[{ "UserID": 1, "Username": "admin1", "DisplayName": "ชื่อ นามสกุล", "Email": null, "EmployeeCode": null, "Lob": "0100",
+   "IsActive": true, "RoleID": 1, "RoleCode": "SystemAdmin", "RoleName": "System Administrator", "LastLoginDate": "2026-12-09T16:35:33" }]
 ```
 
-`POST api/user/role` ส่ง `"RoleID": null` เพื่อเอา role ออก
+`POST api/user/create` (ต้องมีสิทธิ์ Create ของ `USER_MANAGEMENT`) ตอบ `{ msg, id }`, Username ซ้ำ → 409
+
+```json
+{ "params": { "Username": "somchai.j", "DisplayName": "สมชาย ใจดี", "Lob": "0100", "RoleID": 2, "Email": "", "EmployeeCode": "" } }
+```
+
+`POST api/user/update` (สิทธิ์ Edit)
+
+```json
+// แก้ข้อมูล
+{ "params": { "Action": "UPDATE", "UserID": 5, "Username": "somchai.j", "DisplayName": "สมชาย ใจดี", "Lob": "0100", "Email": "", "EmployeeCode": "" } }
+// เปิด / ปิดใช้งาน (ปิดบัญชีตัวเองไม่ได้)
+{ "params": { "Action": "ACTIVE", "UserID": 5, "IsActive": false } }
+```
+
+`POST api/user/role` เปลี่ยน role (ต้องส่ง `RoleID`)
 
 ```json
 { "params": { "UserID": 1, "RoleID": 2 } }

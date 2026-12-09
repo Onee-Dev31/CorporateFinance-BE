@@ -41,15 +41,6 @@ public class InstituteBranchRow
     public string? InsBranchName { get; set; }
 }
 
-public class LoginRow
-{
-    public int UserId { get; set; }
-    public string? Lob { get; set; }
-    public string? Name { get; set; }
-    public string? Lastname { get; set; }
-    public string? Password { get; set; }
-}
-
 // view transaction_interest
 public class InterestRow
 {
@@ -212,17 +203,20 @@ public class RolePermissionRow
     public bool CanExport { get; set; }
 }
 
+// T_USER (sp_Get_User_List / sp_Login_T_User)
 public class UserListRow
 {
     public int UserID { get; set; }
-    public string? UserName { get; set; }
-    public string? Name { get; set; }
-    public string? Lastname { get; set; }
+    public string? Username { get; set; }
+    public string? DisplayName { get; set; }
+    public string? Email { get; set; }
+    public string? EmployeeCode { get; set; }
     public string? Lob { get; set; }
-    public bool IsActive { get; set; }
-    public int? RoleID { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int RoleID { get; set; }
     public string? RoleCode { get; set; }
     public string? RoleName { get; set; }
+    public DateTime? LastLoginDate { get; set; }
 }
 
 public class UserPermissionRow

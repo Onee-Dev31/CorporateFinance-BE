@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace CorporateFinance.API.Models;
 
 // หน้าเว็บส่ง body แบบ { "params": { ... } } (ตาม API เดิม)
@@ -14,13 +12,6 @@ public class LoginRequest
 {
     public string? User { get; set; }
     public string? Pass { get; set; }
-}
-
-public class ChangePassParams
-{
-    public string? User { get; set; }
-    [JsonPropertyName("c_pass")] public string? CurrentPass { get; set; }
-    [JsonPropertyName("n_pass")] public string? NewPass { get; set; }
 }
 
 public class CompanyParams
@@ -144,7 +135,21 @@ public class PermissionSaveParams
 public class UserRoleParams
 {
     public int? UserID { get; set; }
-    public int? RoleID { get; set; }   // null = เอา role ออก
+    public int? RoleID { get; set; }
+}
+
+// เพิ่ม/แก้ไขผู้ใช้ใน T_USER (api/user/create, api/user/update)
+public class UserParams
+{
+    public string? Action { get; set; }        // update : UPDATE / ACTIVE
+    public int? UserID { get; set; }
+    public string? Username { get; set; }      // AD username (ใช้ login SSO)
+    public string? DisplayName { get; set; }
+    public string? Email { get; set; }
+    public string? EmployeeCode { get; set; }
+    public string? Lob { get; set; }           // T_USER.CompanyCode
+    public int? RoleID { get; set; }           // create (ต้องระบุ)
+    public bool? IsActive { get; set; }        // ACTIVE
 }
 
 public class UserPermissionSaveParams
